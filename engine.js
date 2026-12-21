@@ -224,7 +224,7 @@
       S.events.push(o);
     });
     S.events.sort((a, b) => a.t - b.t || a.k - b.k);
-    S.events.forEach((e) => { if (e.fx === "die") { const r = byId[e.who]; if (r && r.td === null) { r.td = e.t; r.dieText = e.text || ""; } } });
+    S.events.forEach((e) => { if (e.fx === "die") { const r = byId[e.who]; if (r && r.td === null) { r.td = e.t; r.dieText = e.text || ""; r.stamp = e.stamp || "陨落"; } } });
     const lastT = S.events.reduce((m, e) => Math.max(m, e.t + (e.dur || 0)), 0);
     S.total = d.total || Math.ceil(lastT + 3);
     S.caps = S.events.filter((e) => e.cap !== undefined);
@@ -736,7 +736,8 @@
       g.fillStyle = `rgba(4,4,8,${0.62 * dim})`; g.fillRect(0, y0, W, LH);
     }
     // 终局时其它跑道变暗
-    if (S.finale && t >= S.finale.t && S.finale.who !== r.id) {
+    // 终局时，已出局的跑道再压暗一层（还活着的人照常显示，可以接着演尾声）
+    if (S.finale && t >= S.finale.t && S.finale.who !== r.id && !live) {
       g.fillStyle = `rgba(4,3,0,${0.45 * clamp((t - S.finale.t) / 1.2, 0, 1)})`; g.fillRect(0, y0, W, LH);
     }
     g.restore();
@@ -781,7 +782,7 @@
 
     // 陨落印章
     if (r.td !== null && t >= r.td + 0.25) {
-      const txt = "陨落" + (r.dieText ? " · " + r.dieText : "");
+      const txt = (r.stamp || "陨落") + (r.dieText ? " · " + r.dieText : "");
       g.save();
       if (S.finale && t >= S.finale.t) g.globalAlpha = 1 - 0.75 * clamp((t - S.finale.t - 0.6) / 0.6, 0, 1);
       drawStamp(txt, W / 2, y0 + LH * 0.58, t - r.td - 0.25, sc);
