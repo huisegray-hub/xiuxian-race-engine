@@ -164,7 +164,9 @@
       if (!THEMES[th]) errors.push(`没有主题「${th}」（可用：${Object.keys(THEMES).join(" ")}）`);
       return THEMES[th] || THEMES.night;
     }
-    return Object.assign({}, THEMES[th.base] || THEMES.night, th);
+    const o = Object.assign({}, THEMES[th.base] || THEMES.night, th);
+    if (!o.ribbon) o.ribbon = [o.accent, o.glow];   // 改成 aurora 却没给极光色时，用主题自己的颜色
+    return o;
   }
 
   function resolveRealm(v, from, who) {
@@ -444,7 +446,7 @@
       if (e.who !== r.id || e.t > t) continue;
       const nm = e.pose || FX_POSE[e.fx];
       if (!nm) continue;
-      const dur = e.fx === "finale" ? 1e9 : (e.dur || 2);
+      const dur = e.fx === "finale" ? 1e9 : (e.dur || FX_DUR[e.fx] || 2);
       if (t < e.t + dur) cur = { name: nm, t0: e.t, t1: e.t + dur };
     }
     return cur;
@@ -462,7 +464,7 @@
       for (const e of S.events) {
         const nm = e.who === r.id && (e.pose || FX_POSE[e.fx]);
         if (!nm || e.fx === "finale") continue;
-        const end = e.t + (e.dur || 2);
+        const end = e.t + (e.dur || FX_DUR[e.fx] || 2);
         if (end <= t && t - end < 0.22) last = { name: nm, end };
       }
       if (last && POSES[last.name]) { u = (t - last.end) / 0.22; other = POSES[last.name](t * TAU * POSE_HZ[last.name] + r.idx); }
