@@ -1,0 +1,121 @@
+name: Render Video (matrix 1080p 30fps)
+
+# 通用云渲染：任何复制了本引擎（render.py + tools/cloud_matrix_render.py）的 VibeFilm 项目都能直接用。
+# 成片文件名取 render.py 里的 OUT_MP4。触发：推送到 render/cloud 分支，或在 Actions 页手动运行。
+on:
+  push:
+    branches: ["render/cloud"]
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: "Parallel GitHub Actions runners (matrix shards)"
+        required: false
+        default: "6"
+      workers_per_shard:
+        description: "Parallel Playwright/FFmpeg workers per runner"
+        required: false
+        default: "4"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      shards: ${{ steps.cfg.outputs.shards }}
+      workers: ${{ steps.cfg.outputs.workers }}
+      shards_json: ${{ steps.cfg.outputs.shards_json }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright
+          playwright install chromium --with-deps
+      - name: Validate & prepare timeline
+        run: |
+          python render.py check
+          python tools/cloud_matrix_render.py prepare build/engine_info.json
+      - name: Compute shards
+        id: cfg
+        run: |
+          SHARDS="${{ inputs.shards || '6' }}"
+          WORKERS="${{ inputs.workers_per_shard || '4' }}"
+          echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "workers=$WORKERS" >> "$GITHUB_OUTPUT"
+          echo "shards_json=$(python -c "import json; print(json.dumps(list(range(int('$SHARDS')))))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-info
+          path: build/engine_info.json
+          retention-days: 1
+
+  render-shard:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJson(needs.prepare.outputs.shards_json) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg & CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk fonts-noto-color-emoji
+          fc-cache -fv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Playwright & Chromium
+        run: |
+          pip install playwright
+          playwright install chromium --with-deps
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-info
+          path: build
+      - name: Render shard ${{ matrix.shard }}
+        run: python -u tools/cloud_matrix_render.py shard "${{ matrix.shard }}" "${{ needs.prepare.outputs.shards }}" "${{ needs.prepare.outputs.workers }}" build/engine_info.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: build/segs/shard_${{ matrix.shard }}.mp4
+          retention-days: 1
+
+  merge:
+    needs: [prepare, render-shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install NumPy & SciPy
+        run: pip install numpy scipy
+      - run: mkdir -p build/segs
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-info
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: build/segs
+          merge-multiple: true
+      - name: Mix audio & merge MP4
+        run: |
+          OUT=$(python -c "import render; print(render.OUT_MP4.relative_to(render.ROOT).as_posix())")
+          python -u tools/cloud_matrix_render.py merge "${{ needs.prepare.outputs.shards }}" build/engine_info.json "$OUT"
+          ffprobe -v error -show_format -show_streams "$OUT"
+          mkdir -p dist && cp "$OUT" dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ github.run_number }}
+          path: dist/*.mp4
+          retention-days: 14

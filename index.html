@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8">
+<title>修仙赛跑引擎</title>
+<style>
+@font-face{font-family:"Noto Sans SC";src:url("assets/fonts/NotoSansSC-VF.ttf") format("truetype");font-weight:100 900;font-display:block;}
+@font-face{font-family:"Ma Shan Zheng";src:url("assets/fonts/MaShanZheng-Regular.ttf") format("truetype");font-weight:400;font-display:block;}
+html,body{margin:0;background:#04050c;overflow:hidden;width:1080px;height:1920px}
+canvas{display:block}
+</style>
+</head>
+<body><canvas id="c" width="1080" height="1920"></canvas>
+<script src="engine.js"></script>
+<script>
+// 故事文件：index.html?story=stories/xxx.js（render.py 自动带上 active_story.txt 里的路径）
+(function () {
+  var sp = new URLSearchParams(location.search).get("story") || "stories/daozu.js";
+  document.write('<script src="' + sp.replace(/[^\w\/.\-\u4e00-\u9fa5]/g, "") + '"><\/script>');
+})();
+</script>
+<script>
+// 直接用浏览器打开时：?t=12 看第 12 秒；?play 实时播放
+whenReady().then(function () {
+  var q = new URLSearchParams(location.search);
+  if (q.has("t")) renderFrame(parseFloat(q.get("t")));
+  if (q.has("play")) { var t0 = performance.now(); (function loop() { renderFrame((performance.now() - t0) / 1000 % M.inspect().total); requestAnimationFrame(loop); })(); }
+});
+</script>
+</body></html>
