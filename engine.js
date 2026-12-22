@@ -235,6 +235,7 @@
     S.LH = Math.min(260, Math.floor(1040 / n));
     S.LY = 450;
     S.sc = S.LH / 260;
+    S.stack0 = S.LH * n; // 跑道总高度不变：合并后少了跑道，每条跑道按比例加高
     // 字幕检查
     S.caps.forEach((c) => {
       for (const line of String(c.cap).split("\n")) {
@@ -761,6 +762,12 @@
       if (t >= m.t1 && t < m.t1 + MERGE_T) return smooth((t - m.t1) / MERGE_T);
     }
     return 1;
+  }
+  // 按当前看得见的跑道数重新算跑道高度和人物大小（总高度保持 S.stack0）
+  function relayout(t) {
+    const wsum = S.racers.reduce((a, o) => a + laneW(o, t), 0) || 1;
+    S.LH = S.stack0 / wsum;
+    S.sc = S.LH / 260;
   }
   function hostOf(r, t) { for (const m of mergeSpans(r)) if (t >= m.t0 && t < m.t1) return m; return null; }
   function laneY(r, t) { let y = S.LY; for (const o of S.racers) { if (o === r) return y; y += S.LH * laneW(o, t); } return y; }
@@ -1330,6 +1337,7 @@
   function renderFrame(t) {
     if (!S) return;
     t = clamp(t, 0, S.total - 1e-4);
+    relayout(t);
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.shadowBlur = 0;
     g.fillStyle = "#000"; g.fillRect(0, 0, W, H);

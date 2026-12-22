@@ -344,3 +344,6 @@ gh run download <run-id> -n video-<run_number> -D out-cloud
 - 想表现反派压迫：先 giant，再连着几个 strike 打不同跑道，最后主角 strike 回去。
 
 - 外形新增 `crown: "#颜色"`：头顶画一顶小王冠，适合女王、帝王类角色。
+
+- 跑道合并后，看得见的跑道变少，每条跑道自动加高，总高度保持不变；人物和特效跟着放大。
+
