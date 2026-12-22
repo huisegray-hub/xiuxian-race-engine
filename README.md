@@ -312,3 +312,21 @@ gh run download <run-id> -n video-<run_number> -D out-cloud
 ## 11. 背景音乐生成
 
 `python tools/make_bgm.py` 生成原创 phonk 音乐到 `assets/bgm.mp3`（103 秒）。段落时间写在脚本顶部，换故事时按新片的换世界时间改。
+
+## 12. 重要事件动画
+
+| 事件 | 写法 | 样子 | 默认时长 |
+|---|---|---|---|
+| 石碑 | `{ t, who, fx: "stele", text: "斗之力\n三段", color }` | 黑石碑从地里升起，上面发光字 | 3 秒 |
+| 甩出 | `{ t, who, fx: "throw", text: "休书" }` | 一卷纸从手里飞出画面，字竖写，带血手印 | 1.2 秒 |
+| 吸收 | `{ t, who, fx: "absorb", text: "青莲地心火", color, x }` | 光团从远处绕着飞进身体，再炸开光圈 | 1.4 秒 |
+| 锁链 | `{ t, who, fx: "chains", dur }` | 四条锁链锁住人吊起来，结束时断成碎片 | 6 秒 |
+| 封印 | `{ t, who, fx: "seal", color, n }` | 一圈火柱收拢，地上法阵转动，最后一闪 | 2.6 秒 |
+| 血天 | `{ t, fx: "sky", color, dur }` | 整屏染色，落下雨丝 | 3 秒 |
+| 插画台词 | `{ t, who, fx: "cutin", text, dur, size }` | 斜色带冲过屏幕，毛笔大字，右下角署名 | 1.8 秒 |
+
+## 13. 跑道合并 / 分开
+
+- `{ t, who: "yao", fx: "merge", into: "xiao" }`：yao 的跑道收起来，人飘进 xiao 的跑道，站在 xiao 身后。xiao 的境界名下面多一行小字「＋名字 · 境界」。
+- `{ t, who: "yao", fx: "split" }`：重新分出 yao 的跑道，下面的跑道往下让。
+- 合并期间 yao 的台词、标签和特效都画在 xiao 的跑道里。

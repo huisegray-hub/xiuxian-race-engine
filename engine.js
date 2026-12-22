@@ -438,7 +438,7 @@
     },
   };
   const POSE_HZ = { run: 2.4, sprint: 3.6, stand: 1, push: 1, sit: 1, cheer: 1, hurt: 1, fly: 1 };
-  const FX_POSE = { wall: "push", dash: "sprint", finale: "sit", fly: "fly" };
+  const FX_POSE = { wall: "push", dash: "sprint", finale: "sit", fly: "fly", chains: "hurt", seal: "hurt" };
 
   function poseAt(r, t) {
     // 找到 t 时刻生效的姿势（最后开始的那个），返回 {name, t0}
@@ -653,7 +653,7 @@
 
   // ---------------- 特效 ----------------
   function evFor(r, t, fx) { return S.events.filter((e) => e.who === r.id && e.fx === fx && t >= e.t && t < e.t + (e.dur || FX_DUR[fx] || 2)); }
-  const FX_DUR = { ghost: 3, dash: 2.5, thunder: 0.9, aura: 1.3, shield: 3, wall: 3, burst: 2, item: 3, fly: 2 };
+  const FX_DUR = { ghost: 3, absorb: 1.4, throw: 1.2, chains: 6, seal: 2.6, stele: 3, sky: 3, cutin: 1.8, dash: 2.5, thunder: 0.9, aura: 1.3, shield: 3, wall: 3, burst: 2, item: 3, fly: 2 };
 
   function trail(r, x, y, sc, t, strength, col) {
     g.save(); g.globalCompositeOperation = "lighter";
@@ -729,18 +729,48 @@
     return 700 - 470 * (1 - Math.exp(-gap / 4));
   }
 
+  // ---------------- 跑道合并 / 分开 ----------------
+  // { t, who, fx: "merge", into: "对方id" }：这人的跑道收起来，人挤进对方跑道（在对方身后）
+  // { t, who, fx: "split" }：重新分出自己的跑道
+  const MERGE_T = 0.8;
+  function mergeSpans(r) {
+    if (r._spans) return r._spans;
+    const sp = []; let cur = null;
+    for (const e of S.events) {
+      if (e.who !== r.id) continue;
+      if (e.fx === "merge" && !cur && S.byId[e.into] && e.into !== r.id) { cur = { t0: e.t, t1: 1e9, into: S.byId[e.into] }; sp.push(cur); }
+      if (e.fx === "split" && cur) { cur.t1 = e.t; cur = null; }
+    }
+    return (r._spans = sp);
+  }
+  function laneW(r, t) {
+    for (const m of mergeSpans(r)) {
+      if (t >= m.t0 && t < m.t1) return 1 - smooth((t - m.t0) / MERGE_T);
+      if (t >= m.t1 && t < m.t1 + MERGE_T) return smooth((t - m.t1) / MERGE_T);
+    }
+    return 1;
+  }
+  function hostOf(r, t) { for (const m of mergeSpans(r)) if (t >= m.t0 && t < m.t1) return m; return null; }
+  function laneY(r, t) { let y = S.LY; for (const o of S.racers) { if (o === r) return y; y += S.LH * laneW(o, t); } return y; }
+  function stackH(t) { return S.racers.reduce((a, o) => a + S.LH * laneW(o, t), 0); }
+  function guestsOf(h, t) { return S.racers.filter((o) => { const m = hostOf(o, t); return m && m.into === h; }); }
+
+  // ---------------- 一条跑道 ----------------
   function drawLane(r, t) {
-    const LH = S.LH, sc = S.sc, y0 = S.LY + r.idx * LH, y1 = y0 + LH;
+    const w = laneW(r, t);
+    if (w <= 0.002) { drawGuestBubbles(r, t); return; }
+    const LH = S.LH, sc = S.sc, y0 = laneY(r, t), y1 = y0 + LH;
     const tt = r.td !== null ? Math.min(t, r.td + 0.8) : t;   // 陨落后画面冻结
     const p = prog(r, t), live = alive(r, t);
     const scroll = 30 * tt + 190 * prog(r, tt);
     g.save();
-    g.beginPath(); g.rect(0, y0, W, LH); g.clip();
+    g.beginPath(); g.rect(0, y0, W, LH * w); g.clip();
+    if (w < 1) g.globalAlpha = 0.35 + 0.65 * w;
     // 背景（换世界时交叉淡化）
-    const wi = sceneWorld(tt), w = S.worlds[wi];
+    const wi = sceneWorld(tt), wd = S.worlds[wi];
     drawTheme(S.worlds[wi].theme, 0, y0, W, LH, scroll, tt, wi * 7 + 1);
-    const fadeU = wi > 0 ? (tt - w.t) / 1.0 : 1;
-    if (fadeU < 1) { g.save(); g.globalAlpha = 1 - smooth(fadeU); drawTheme(S.worlds[wi - 1].theme, 0, y0, W, LH, scroll, tt, (wi - 1) * 7 + 1); g.restore(); }
+    const fadeU = wi > 0 ? (tt - wd.t) / 1.0 : 1;
+    if (fadeU < 1) { g.save(); g.globalAlpha *= 1 - smooth(fadeU); drawTheme(S.worlds[wi - 1].theme, 0, y0, W, LH, scroll, tt, (wi - 1) * 7 + 1); g.restore(); }
     // 跑道按人物颜色染一层（上沿和地面最浓）
     const tint = g.createLinearGradient(0, y0, 0, y1);
     tint.addColorStop(0, hexA(r.color, 0.30)); tint.addColorStop(0.12, hexA(r.color, 0.10)); tint.addColorStop(0.6, hexA(r.color, 0.06)); tint.addColorStop(1, hexA(r.color, 0.30));
@@ -753,138 +783,23 @@
     const dash = 46, off = ((scroll * 1.0) % (dash * 2) + dash * 2) % (dash * 2);
     for (let x = -off; x < W; x += dash * 2) g.fillRect(x, roadY + 9 * sc, dash, 4 * sc);
 
-    const x = laneX(r, tt), feetY = roadY;
+    const x = laneX(r, tt);
     const dashE = evFor(r, tt, "dash");
     if (dashE.length) speedLines(y0, LH, tt, r.idx * 31, life(tt, dashE[0].t, dashE[0].dur || FX_DUR.dash, 0.2, 0.3));
-
-    // 道具 / 秘境
-    for (const e of evFor(r, tt, "item")) {
-      const a = life(tt, e.t, e.dur || FX_DUR.item, 0.3, 0.4);
-      const ix = e.x || 600, iy = feetY - 70 * sc;
-      g.save(); g.globalAlpha = a; g.globalCompositeOperation = "lighter";
-      const col = e.color || "#ff6bd5";
-      const rg = g.createRadialGradient(ix, iy, 5, ix, iy, 80 * sc);
-      rg.addColorStop(0, hexA(col, 0.7)); rg.addColorStop(1, hexA(col, 0));
-      g.fillStyle = rg; g.fillRect(ix - 90 * sc, iy - 90 * sc, 180 * sc, 180 * sc);
-      g.strokeStyle = hexA(col, 0.9); g.lineWidth = 4 * sc;
-      rr(ix - 30 * sc, iy - 50 * sc, 60 * sc, 100 * sc, 30 * sc); g.stroke();
-      g.globalCompositeOperation = "source-over";
-      g.font = `800 ${Math.round(26 * sc)}px ${SANS}`; g.textAlign = "center"; g.fillStyle = col;
-      g.strokeStyle = "rgba(0,0,0,0.8)"; g.lineWidth = 5; g.strokeText(e.text || "", ix, iy - 64 * sc); g.fillText(e.text || "", ix, iy - 64 * sc);
-      g.restore();
-    }
-
-    // 瓶颈墙
-    for (const e of evFor(r, tt, "wall")) {
-      const a = life(tt, e.t, e.dur || FX_DUR.wall, 0.25, 0.35);
-      const wx = x + 78 * sc, col = e.color || "#bfe6ff";
-      g.save(); g.globalAlpha = a; g.globalCompositeOperation = "lighter";
-      const lg = g.createLinearGradient(wx - 26, 0, wx + 26, 0);
-      lg.addColorStop(0, hexA(col, 0)); lg.addColorStop(0.5, hexA(col, 0.85)); lg.addColorStop(1, hexA(col, 0));
-      g.fillStyle = lg; g.fillRect(wx - 26, y0 + 60 * sc, 52, LH - 60 * sc);
-      g.fillStyle = "#ffffff"; g.fillRect(wx - 3, y0 + 60 * sc, 6, LH - 60 * sc);
-      for (let k = 0; k < 3; k++) ring(wx, feetY - 60 * sc, (30 + k * 16 + 8 * Math.sin(tt * 5 + k)) * sc, col, 0.35, 2);
-      g.restore();
-      if (e.text) bubble(e.text, wx + 90 * sc, y0 + 96 * sc, col, { a, in: (tt - e.t) / 0.25 }, "tag");
-    }
-
-    // 人物
-    let head = null;
-    if (live || t < r.td + 0.05) {
-      const J = joints(r, tt);
-      const sp = clamp(speed(r, tt), 0, 3);
-      const sh = evFor(r, tt, "shield");
-      const auraE = evFor(r, tt, "aura");
-      // 拖尾
-      const pose = poseAt(r, tt).name;
-      if (pose !== "sit" && pose !== "stand" && pose !== "push") trail(r, x, feetY, sc, tt, clamp(sp / 1.5, 0, 1) + (dashE.length ? 0.8 : 0));
-      for (const e of evFor(r, tt, "burst")) {
-        const a = life(tt, e.t, e.dur || FX_DUR.burst, 0.2, 0.4);
-        g.save(); g.globalAlpha = a; trail(r, x + 40 * sc, feetY, sc * 1.3, tt * 1.4, 1, e.color || "#ff2a3a"); g.restore();
-      }
-      // 灵魂体：半透明、飘起来
-      const ghostE = evFor(r, tt, "ghost");
-      let alpha = 1;
-      if (ghostE.length) {
-        const a = life(tt, ghostE[0].t, ghostE[0].dur || FX_DUR.ghost, 0.4, 0.6);
-        alpha = 1 - a * (0.45 + 0.08 * Math.sin(tt * 3));
-        J.lift += a * (22 + 7 * Math.sin(tt * 2.2));
-      }
-      // 骑乘：dash / fly 事件写 ride: "sword"（御剑）或 "wings"（翅膀），rideColor 可改颜色
-      const opt = { speed: clamp(sp / 1.5, 0, 1) + (dashE.length ? 0.6 : 0) };
-      for (const e of S.events) {
-        if (e.who !== r.id || !e.ride || tt < e.t || tt >= e.t + (e.dur || FX_DUR[e.fx] || 2)) continue;
-        if (e.ride === "sword") { opt.sword = e.rideColor || r.color; J.lift = Math.max(J.lift, 26); }
-        if (e.ride === "wings") opt.wings = e.rideColor || "#b27bff";
-      }
-      head = drawStick(r, x, feetY, sc, J, alpha, tt, opt);
-      // 护盾
-      for (const e of sh) {
-        const a = life(tt, e.t, e.dur || FX_DUR.shield, 0.25, 0.4), col = e.color || r.color;
-        const cx = head.hipX + 4, cy = head.hipY - 18 * sc, R = 96 * sc * lerp(0.6, 1, easeBack((tt - e.t) / 0.3));
-        g.save(); g.globalAlpha = a; g.globalCompositeOperation = "lighter";
-        const rg = g.createRadialGradient(cx, cy, R * 0.6, cx, cy, R);
-        rg.addColorStop(0, hexA(col, 0)); rg.addColorStop(1, hexA(col, 0.35));
-        g.fillStyle = rg; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
-        ring(cx, cy, R, col, 0.9, 3);
-        for (let k = 0; k < 6; k++) { const an = tt * 1.5 + (k * TAU) / 6; g.fillStyle = hexA("#ffffff", 0.8); g.fillRect(cx + Math.cos(an) * R - 3, cy + Math.sin(an) * R - 3, 6, 6); }
-        g.restore();
-      }
-      // 突破光环
-      for (const e of auraE) {
-        const u = (tt - e.t) / (e.dur || FX_DUR.aura), col = e.color || r.color;
-        const cx = head.hipX, cy = head.hipY - 20 * sc;
-        g.save(); g.globalCompositeOperation = "lighter";
-        ring(cx, cy, lerp(20, 170, easeOut(u)) * sc, col, 0.9 * (1 - u), 6 * (1 - u) + 1);
-        ring(cx, cy, lerp(10, 120, easeOut(u * 1.3)) * sc, "#ffffff", 0.7 * (1 - u), 3);
-        const rg = g.createRadialGradient(cx, cy, 0, cx, cy, 140 * sc);
-        rg.addColorStop(0, hexA(col, 0.55 * (1 - u))); rg.addColorStop(1, hexA(col, 0));
-        g.fillStyle = rg; g.fillRect(cx - 150 * sc, cy - 150 * sc, 300 * sc, 300 * sc);
-        for (let k = 0; k < 14; k++) {
-          const lt = frac(u * 1.5 + hash(k + e.k));
-          g.fillStyle = hexA(col, 1 - lt);
-          g.fillRect(cx + (hash(k * 3 + e.k) - 0.5) * 160 * sc, cy + 60 * sc - lt * 180 * sc, 4, 10);
-        }
-        g.restore();
-      }
-      // 雷劫
-      for (const e of evFor(r, tt, "thunder")) {
-        const u = (tt - e.t) / (e.dur || FX_DUR.thunder), col = e.color || "#b9a6ff";
-        const flick = u < 0.5 ? (hash(Math.floor(tt * 30) + e.k) > 0.3 ? 1 : 0.3) : 1 - (u - 0.5) * 2;
-        g.save(); g.globalAlpha = flick;
-        bolt(head.headX + 30, y0 - 10, head.headX, head.headY, e.k * 13 + Math.floor(u * 4), 6 * sc, col);
-        g.globalCompositeOperation = "lighter"; g.fillStyle = hexA(col, 0.25 * (1 - u)); g.fillRect(0, y0, W, LH);
-        g.restore();
-      }
-    }
-    // 陨落：碎成光点
-    if (r.td !== null && t >= r.td) {
-      const u = t - r.td;
-      if (u < 1.2) {
-        const cx = x, cy = feetY - 70 * sc;
-        g.save(); g.globalCompositeOperation = "lighter";
-        for (let k = 0; k < 40; k++) {
-          const an = hash(k * 2.3) * TAU, sp2 = 80 + 260 * hash(k * 5.1);
-          g.fillStyle = hexA(k % 3 ? r.color : "#ffffff", 1 - u / 1.2);
-          g.fillRect(cx + Math.cos(an) * sp2 * u * sc, cy + Math.sin(an) * sp2 * u * sc + 60 * u * u, 6 * sc, 6 * sc);
-        }
-        g.fillStyle = `rgba(255,40,60,${0.45 * Math.max(0, 1 - u * 3)})`; g.fillRect(0, y0, W, LH);
-        g.restore();
-      }
-      const dim = clamp(u / 0.6, 0, 1);
-      g.fillStyle = `rgba(4,4,8,${0.62 * dim})`; g.fillRect(0, y0, W, LH);
-    }
-    // 终局时其它跑道变暗
+    // 同跑道的客人（合并进来的人）画在主人身后
+    const guests = guestsOf(r, t);
+    const gx = Math.max(120, x - 150 * sc);
+    const guestHeads = guests.map((o) => ({ o, gu: 1 - laneW(o, t), h: drawRacer(o, t, { y0, LH, roadY, x: gx, alpha: 1 - laneW(o, t), guest: true }) }));
+    const own = drawRacer(r, t, { y0, LH, roadY, x, alpha: 1 });
     // 终局时，已出局的跑道再压暗一层（还活着的人照常显示，可以接着演尾声）
     if (S.finale && t >= S.finale.t && S.finale.who !== r.id && !live) {
       g.fillStyle = `rgba(4,3,0,${0.45 * clamp((t - S.finale.t) / 1.2, 0, 1)})`; g.fillRect(0, y0, W, LH);
     }
-    g.restore();
 
     // 跑道头部
     const top = y0 + 46 * sc;
     g.save();
-    if (!live) g.globalAlpha = 0.55;
+    if (!live) g.globalAlpha *= 0.55;
     g.font = `900 ${Math.round(42 * sc)}px ${SERIF}`; g.textAlign = "left"; g.lineJoin = "round";
     g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 8; g.strokeText(r.name, 30, top);
     g.shadowColor = r.color; g.shadowBlur = 22; g.fillStyle = r.color; g.fillText(r.name, 30, top);
@@ -917,6 +832,14 @@
     const fx = lerp(bx0, bx1, fr);
     g.fillStyle = r.color; g.fillRect(bx0, by - 2.5, fx - bx0, 5);
     g.shadowColor = r.color; g.shadowBlur = 12; g.fillStyle = "#fff"; g.beginPath(); g.arc(fx, by, 6, 0, TAU); g.fill(); g.shadowBlur = 0;
+    // 客人的名字和境界：主人境界名下面一行小字
+    guestHeads.forEach(({ o, gu }, k) => {
+      const txt = `＋${o.name} · ${realmName(prog(o, t))}`;
+      g.save(); g.globalAlpha *= gu; g.textAlign = "right"; g.font = `900 ${Math.round(25 * sc)}px ${SERIF}`;
+      g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 6; g.strokeText(txt, W - 30, y0 + (106 + 30 * k) * sc);
+      g.shadowColor = o.color; g.shadowBlur = 12; g.fillStyle = o.color; g.fillText(txt, W - 30, y0 + (106 + 30 * k) * sc);
+      g.restore();
+    });
     g.restore();
     // 跑道分隔线
     g.fillStyle = hexA(r.color, 0.5); g.fillRect(0, y0, W, 2);
@@ -925,22 +848,312 @@
     if (r.td !== null && t >= r.td + 0.25) {
       const txt = (r.stamp || "陨落") + (r.dieText ? " · " + r.dieText : "");
       g.save();
-      if (S.finale && t >= S.finale.t) g.globalAlpha = 1 - 0.75 * clamp((t - S.finale.t - 0.6) / 0.6, 0, 1);
+      if (S.finale && t >= S.finale.t) g.globalAlpha *= 1 - 0.75 * clamp((t - S.finale.t - 0.6) / 0.6, 0, 1);
       drawStamp(txt, W / 2, y0 + LH * 0.58, t - r.td - 0.25, sc);
       g.restore();
     }
+    g.restore();
     // 气泡 / 标签（画在最上层，不被裁）
-    if (head) {
-      for (const e of S.events) {
-        if (e.who !== r.id || (e.say === undefined && e.tag === undefined)) continue;
-        const dur = e.dur || 2.2;
-        const a = life(tt, e.t, dur, 0.12, 0.25);
-        if (!a) continue;
-        if (e.say !== undefined) bubble(e.say, clamp(head.headX + 140 * sc, 160, W - 160), Math.max(head.headY - 50 * sc, y0 + 112 * sc), r.color, { a, in: (tt - e.t) / 0.22 }, "say");
-        else bubble(e.tag, clamp(head.headX - 130 * sc, 140, W - 160), Math.max(head.headY - 20 * sc, y0 + 116 * sc), e.color || r.color, { a, in: (tt - e.t) / 0.22 }, "tag");
-      }
+    drawBubbles(r, own, y0, w);
+    guestHeads.forEach(({ o, gu, h }) => drawBubbles(o, h, y0, gu));
+  }
+  function drawGuestBubbles() { /* 完全并入别人跑道时，气泡由主人跑道画 */ }
+  function drawBubbles(r, rs, y0, a0) {
+    const sc = S.sc, head = rs && rs.head;
+    if (!head || a0 <= 0.01) return;
+    for (const e of S.events) {
+      if (e.who !== r.id || (e.say === undefined && e.tag === undefined)) continue;
+      const a = life(rs.tt, e.t, e.dur || 2.2, 0.12, 0.25) * a0;
+      if (!a) continue;
+      if (e.say !== undefined) bubble(e.say, clamp(head.headX + 140 * sc, 160, W - 160), Math.max(head.headY - 50 * sc, y0 + 112 * sc), r.color, { a, in: (rs.tt - e.t) / 0.22 }, "say");
+      else bubble(e.tag, clamp(head.headX - 130 * sc, 140, W - 160), Math.max(head.headY - 20 * sc, y0 + 116 * sc), e.color || r.color, { a, in: (rs.tt - e.t) / 0.22 }, "tag");
     }
   }
+
+  // 画一个人和他身上的特效（在调用方的跑道里）。返回 { head, tt }
+  function drawRacer(r, t, L) {
+    const sc = S.sc, y0 = L.y0, LH = L.LH, feetY = L.roadY, x = L.x;
+    const tt = r.td !== null ? Math.min(t, r.td + 0.8) : t;
+    const live = alive(r, t);
+    if (L.alpha <= 0.01) return { head: null, tt };
+    g.save(); g.globalAlpha *= L.alpha;
+    const dashE = evFor(r, tt, "dash");
+
+    // 道具 / 秘境
+    for (const e of evFor(r, tt, "item")) {
+      const a = life(tt, e.t, e.dur || FX_DUR.item, 0.3, 0.4);
+      const ix = e.x || 600, iy = feetY - 70 * sc;
+      g.save(); g.globalAlpha *= a; g.globalCompositeOperation = "lighter";
+      const col = e.color || "#ff6bd5";
+      const rg = g.createRadialGradient(ix, iy, 5, ix, iy, 80 * sc);
+      rg.addColorStop(0, hexA(col, 0.7)); rg.addColorStop(1, hexA(col, 0));
+      g.fillStyle = rg; g.fillRect(ix - 90 * sc, iy - 90 * sc, 180 * sc, 180 * sc);
+      g.strokeStyle = hexA(col, 0.9); g.lineWidth = 4 * sc;
+      rr(ix - 30 * sc, iy - 50 * sc, 60 * sc, 100 * sc, 30 * sc); g.stroke();
+      g.globalCompositeOperation = "source-over";
+      g.font = `800 ${Math.round(26 * sc)}px ${SANS}`; g.textAlign = "center"; g.fillStyle = col;
+      g.strokeStyle = "rgba(0,0,0,0.8)"; g.lineWidth = 5; g.strokeText(e.text || "", ix, iy - 64 * sc); g.fillText(e.text || "", ix, iy - 64 * sc);
+      g.restore();
+    }
+    // 石碑（测验魔石碑之类）：从地里升起，上面发光的字，\n 换行
+    for (const e of evFor(r, tt, "stele")) {
+      const a = life(tt, e.t, e.dur || FX_DUR.stele, 0.15, 0.4), rise = easeOut((tt - e.t) / 0.45);
+      const sw = 150 * sc, shh = 170 * sc * rise, sx = Math.min(W - sw / 2 - 20, e.x || x + 230 * sc), col = e.color || "#ffd36b";
+      g.save(); g.globalAlpha *= a;
+      rr(sx - sw / 2, feetY - shh, sw, shh, 10 * sc);
+      g.fillStyle = "#121218"; g.fill(); g.strokeStyle = "#6b6b7a"; g.lineWidth = 3; g.stroke();
+      const lines = String(e.text || "").split("\n");
+      g.font = `900 ${Math.round(30 * sc)}px ${SERIF}`; g.textAlign = "center"; g.textBaseline = "middle";
+      g.shadowColor = col; g.shadowBlur = 16; g.fillStyle = col;
+      lines.forEach((l, i) => g.fillText(l, sx, feetY - shh + (40 + i * 44) * sc));
+      g.restore();
+    }
+    // 瓶颈墙
+    for (const e of evFor(r, tt, "wall")) {
+      const a = life(tt, e.t, e.dur || FX_DUR.wall, 0.25, 0.35);
+      const wx = x + 78 * sc, col = e.color || "#bfe6ff";
+      g.save(); g.globalAlpha *= a; g.globalCompositeOperation = "lighter";
+      const lg = g.createLinearGradient(wx - 26, 0, wx + 26, 0);
+      lg.addColorStop(0, hexA(col, 0)); lg.addColorStop(0.5, hexA(col, 0.85)); lg.addColorStop(1, hexA(col, 0));
+      g.fillStyle = lg; g.fillRect(wx - 26, y0 + 60 * sc, 52, LH - 60 * sc);
+      g.fillStyle = "#ffffff"; g.fillRect(wx - 3, y0 + 60 * sc, 6, LH - 60 * sc);
+      for (let k = 0; k < 3; k++) ring(wx, feetY - 60 * sc, (30 + k * 16 + 8 * Math.sin(tt * 5 + k)) * sc, col, 0.35, 2);
+      g.restore();
+      if (e.text) bubble(e.text, wx + 90 * sc, y0 + 96 * sc, col, { a: a * L.alpha, in: (tt - e.t) / 0.25 }, "tag");
+    }
+
+    // 人物
+    let head = null;
+    if (live || t < r.td + 0.05) {
+      const J = joints(r, tt);
+      const sp = clamp(speed(r, tt), 0, 3);
+      const pose = poseAt(r, tt).name;
+      if (pose !== "sit" && pose !== "stand" && pose !== "push" && !L.guest) trail(r, x, feetY, sc, tt, clamp(sp / 1.5, 0, 1) + (dashE.length ? 0.8 : 0));
+      for (const e of evFor(r, tt, "burst")) {
+        const a = life(tt, e.t, e.dur || FX_DUR.burst, 0.2, 0.4);
+        g.save(); g.globalAlpha *= a; trail(r, x + 40 * sc, feetY, sc * 1.3, tt * 1.4, 1, e.color || "#ff2a3a"); g.restore();
+      }
+      // 灵魂体：半透明、飘起来
+      const ghostE = evFor(r, tt, "ghost");
+      let alpha = 1;
+      if (ghostE.length) {
+        const a = life(tt, ghostE[0].t, ghostE[0].dur || FX_DUR.ghost, 0.4, 0.6);
+        alpha = 1 - a * (0.45 + 0.08 * Math.sin(tt * 3));
+        J.lift += a * (22 + 7 * Math.sin(tt * 2.2));
+      }
+      // 被锁链吊起来
+      for (const e of evFor(r, tt, "chains")) J.lift += 18 * smooth((tt - e.t) / 0.5) * (1 - smooth((tt - e.t - (e.dur || FX_DUR.chains) + 0.4) / 0.4));
+      // 骑乘：dash / fly 事件写 ride: "sword"（御剑）或 "wings"（翅膀），rideColor 可改颜色
+      const opt = { speed: clamp(sp / 1.5, 0, 1) + (dashE.length ? 0.6 : 0) };
+      for (const e of S.events) {
+        if (e.who !== r.id || !e.ride || tt < e.t || tt >= e.t + (e.dur || FX_DUR[e.fx] || 2)) continue;
+        if (e.ride === "sword") { opt.sword = e.rideColor || r.color; J.lift = Math.max(J.lift, 26); }
+        if (e.ride === "wings") opt.wings = e.rideColor || "#b27bff";
+      }
+      head = drawStick(r, x, feetY, sc, J, alpha * g.globalAlpha, tt, opt);
+      const cx0 = head.hipX, cy0 = head.hipY - 20 * sc;
+      // 护盾
+      for (const e of evFor(r, tt, "shield")) {
+        const a = life(tt, e.t, e.dur || FX_DUR.shield, 0.25, 0.4), col = e.color || r.color;
+        const cx = head.hipX + 4, cy = head.hipY - 18 * sc, R = 96 * sc * lerp(0.6, 1, easeBack((tt - e.t) / 0.3));
+        g.save(); g.globalAlpha *= a; g.globalCompositeOperation = "lighter";
+        const rg = g.createRadialGradient(cx, cy, R * 0.6, cx, cy, R);
+        rg.addColorStop(0, hexA(col, 0)); rg.addColorStop(1, hexA(col, 0.35));
+        g.fillStyle = rg; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fill();
+        ring(cx, cy, R, col, 0.9, 3);
+        for (let k = 0; k < 6; k++) { const an = tt * 1.5 + (k * TAU) / 6; g.fillStyle = hexA("#ffffff", 0.8); g.fillRect(cx + Math.cos(an) * R - 3, cy + Math.sin(an) * R - 3, 6, 6); }
+        g.restore();
+      }
+      // 突破光环
+      for (const e of evFor(r, tt, "aura")) {
+        const u = (tt - e.t) / (e.dur || FX_DUR.aura), col = e.color || r.color;
+        g.save(); g.globalCompositeOperation = "lighter";
+        ring(cx0, cy0, lerp(20, 170, easeOut(u)) * sc, col, 0.9 * (1 - u), 6 * (1 - u) + 1);
+        ring(cx0, cy0, lerp(10, 120, easeOut(u * 1.3)) * sc, "#ffffff", 0.7 * (1 - u), 3);
+        const rg = g.createRadialGradient(cx0, cy0, 0, cx0, cy0, 140 * sc);
+        rg.addColorStop(0, hexA(col, 0.55 * (1 - u))); rg.addColorStop(1, hexA(col, 0));
+        g.fillStyle = rg; g.fillRect(cx0 - 150 * sc, cy0 - 150 * sc, 300 * sc, 300 * sc);
+        for (let k = 0; k < 14; k++) {
+          const lt = frac(u * 1.5 + hash(k + e.k));
+          g.fillStyle = hexA(col, 1 - lt);
+          g.fillRect(cx0 + (hash(k * 3 + e.k) - 0.5) * 160 * sc, cy0 + 60 * sc - lt * 180 * sc, 4, 10);
+        }
+        g.restore();
+      }
+      // 雷劫
+      for (const e of evFor(r, tt, "thunder")) {
+        const u = (tt - e.t) / (e.dur || FX_DUR.thunder), col = e.color || "#b9a6ff";
+        const flick = u < 0.5 ? (hash(Math.floor(tt * 30) + e.k) > 0.3 ? 1 : 0.3) : 1 - (u - 0.5) * 2;
+        g.save(); g.globalAlpha *= flick;
+        bolt(head.headX + 30, y0 - 10, head.headX, head.headY, e.k * 13 + Math.floor(u * 4), 6 * sc, col);
+        g.globalCompositeOperation = "lighter"; g.fillStyle = hexA(col, 0.25 * (1 - u)); g.fillRect(0, y0, W, LH);
+        g.restore();
+      }
+      // 吸收：一团光从远处飞进身体（异火、丹药……），text 写在光团上
+      for (const e of evFor(r, tt, "absorb")) {
+        const D = e.dur || FX_DUR.absorb, u = (tt - e.t) / D, col = e.color || "#ffd36b";
+        const tx = cx0 + 8 * sc, ty = cy0 - 10 * sc, fx0 = e.x || W - 110, fy0 = y0 + LH * 0.5;
+        g.save(); g.globalCompositeOperation = "lighter";
+        if (u < 0.72) {
+          for (let k = 6; k >= 0; k--) {
+            const v = Math.pow(clamp(u / 0.72 - k * 0.025, 0, 1), 2);
+            const px = lerp(fx0, tx, v) + Math.sin(v * 9) * 26 * sc * (1 - v), py = lerp(fy0, ty, v) - Math.sin(v * Math.PI) * 70 * sc;
+            const R = (k ? 14 - k : 30 * (1 - 0.35 * v)) * sc;
+            const rg = g.createRadialGradient(px, py, 0, px, py, R * 2.2);
+            rg.addColorStop(0, k ? hexA(col, 0.5) : "rgba(255,255,255,0.95)"); rg.addColorStop(0.35, hexA(col, k ? 0.3 : 0.85)); rg.addColorStop(1, hexA(col, 0));
+            g.fillStyle = rg; g.fillRect(px - R * 2.2, py - R * 2.2, R * 4.4, R * 4.4);
+            if (!k && e.text) {
+              g.globalCompositeOperation = "source-over";
+              g.font = `900 ${Math.round(26 * sc)}px ${SERIF}`; g.textAlign = "center"; g.lineJoin = "round";
+              g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 6; g.strokeText(e.text, px, py - 46 * sc);
+              g.fillStyle = col; g.fillText(e.text, px, py - 46 * sc);
+              g.globalCompositeOperation = "lighter";
+            }
+          }
+        } else {
+          const k = (u - 0.72) / 0.28;
+          ring(tx, ty, lerp(20, 210, easeOut(k)) * sc, col, 0.95 * (1 - k), 9 * (1 - k) + 1);
+          ring(tx, ty, lerp(10, 130, easeOut(k)) * sc, "#ffffff", 0.8 * (1 - k), 4);
+          g.fillStyle = hexA(col, 0.35 * (1 - k)); g.fillRect(0, y0, W, LH);
+        }
+        g.restore();
+      }
+      // 甩出去：一卷纸（休书之类）从手里飞出画面，text 竖着写在纸上
+      for (const e of evFor(r, tt, "throw")) {
+        const u = (tt - e.t) / (e.dur || FX_DUR.throw), v = easeOut(u);
+        const sx = head.headX + 40 * sc, sy = head.headY + 46 * sc;
+        const px = lerp(sx, W + 140, v), py = Math.max(y0 + 150 * sc, sy - Math.sin(v * Math.PI) * 30 * sc);
+        g.save(); g.translate(px, py); g.rotate(-0.25 + v * 1.6); g.scale(sc * lerp(0.6, 1.25, Math.min(1, u * 3)), sc * lerp(0.6, 1.25, Math.min(1, u * 3)));
+        g.shadowColor = "#ffcc66"; g.shadowBlur = 18;
+        rr(-24, -64, 48, 128, 4); g.fillStyle = "#f4e7c6"; g.fill(); g.shadowBlur = 0;
+        g.strokeStyle = "#7a4a1c"; g.lineWidth = 3; g.stroke();
+        g.fillStyle = "#5a3412"; g.fillRect(-30, -70, 60, 9); g.fillRect(-30, 61, 60, 9);
+        const chars = String(e.text || "").split("");
+        g.font = `900 30px ${SERIF}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#9a0f12";
+        chars.forEach((ch, i) => g.fillText(ch, 0, -34 + i * 34));
+        g.beginPath(); g.arc(8, 46, 7, 0, TAU); g.fillStyle = "rgba(190,10,20,0.85)"; g.fill();   // 血手印
+        g.restore();
+      }
+      // 锁链：从跑道上沿伸下来锁住人，最后断成碎片
+      for (const e of evFor(r, tt, "chains")) {
+        const D = e.dur || FX_DUR.chains, el = tt - e.t, col = e.color || "#8a4dff";
+        const grow = easeOut(el / 0.4), brk = clamp((el - (D - 0.4)) / 0.4, 0, 1);
+        g.save();
+        const rg = g.createRadialGradient(cx0, cy0, 0, cx0, cy0, 120 * sc);
+        rg.addColorStop(0, hexA(col, 0.4 * (1 - brk))); rg.addColorStop(1, hexA(col, 0));
+        g.globalCompositeOperation = "lighter"; g.fillStyle = rg; g.fillRect(cx0 - 130 * sc, cy0 - 130 * sc, 260 * sc, 260 * sc);
+        g.globalCompositeOperation = "source-over";
+        for (const [ax, ay] of [[cx0 - 230 * sc, y0 + 96 * sc], [cx0 + 240 * sc, y0 + 96 * sc], [cx0 - 90 * sc, feetY], [cx0 + 120 * sc, feetY]]) {
+          const ex = lerp(ax, cx0, grow), ey = lerp(ay, cy0, grow), dist = Math.hypot(ex - ax, ey - ay), an = Math.atan2(ey - ay, ex - ax);
+          const n = Math.max(1, Math.floor(dist / (13 * sc)));
+          for (let k = 0; k < n; k++) {
+            const q = k / n;
+            let px = lerp(ax, ex, q), py = lerp(ay, ey, q) + Math.sin(q * Math.PI) * 8 * sc;
+            if (brk > 0) { px += (hash(k * 3.1 + ax) - 0.5) * 220 * sc * brk; py += (hash(k * 5.7 + ax) - 0.2) * 160 * sc * brk + 120 * sc * brk * brk; }
+            g.save(); g.translate(px, py); g.rotate(an + (k % 2 ? Math.PI / 2 : 0)); g.globalAlpha *= 1 - brk;
+            g.shadowColor = col; g.shadowBlur = 14;
+            g.strokeStyle = k % 2 ? "#b9a6ff" : "#e6dcff"; g.lineWidth = 4.5 * sc;
+            g.beginPath(); g.ellipse(0, 0, 11 * sc, 6 * sc, 0, 0, TAU); g.stroke();
+            g.restore();
+          }
+        }
+        g.restore();
+      }
+      // 封印大阵：一圈火柱收拢，地上法阵转动，最后一闪
+      for (const e of evFor(r, tt, "seal")) {
+        const D = e.dur || FX_DUR.seal, u = (tt - e.t) / D, col = e.color || "#ff8c42";
+        const R = lerp(330, 80, easeOut(Math.min(1, u / 0.8))) * sc, gy = feetY - 4;
+        g.save(); g.globalCompositeOperation = "lighter";
+        for (const [rr0, lw] of [[1.12, 4], [0.8, 2]]) { g.strokeStyle = hexA(col, 0.9); g.lineWidth = lw; g.beginPath(); g.ellipse(cx0, gy, R * rr0, R * rr0 * 0.26, 0, 0, TAU); g.stroke(); }
+        g.strokeStyle = hexA("#ffffff", 0.6); g.lineWidth = 2; g.beginPath();
+        for (let k = 0; k < 6; k++) { const a1 = tt * 1.2 + (k * TAU) / 6, a2 = a1 + (TAU * 2) / 6; g.moveTo(cx0 + Math.cos(a1) * R, gy + Math.sin(a1) * R * 0.26); g.lineTo(cx0 + Math.cos(a2) * R, gy + Math.sin(a2) * R * 0.26); }
+        g.stroke();
+        const N = e.n || 12;
+        for (let k = 0; k < N; k++) {
+          const an = tt * 0.8 + (k * TAU) / N, px = cx0 + Math.cos(an) * R, py = gy + Math.sin(an) * R * 0.26;
+          const hgt = (150 + 30 * Math.sin(tt * 13 + k)) * sc * Math.min(1, u * 4);
+          const lg = g.createLinearGradient(0, py, 0, py - hgt);
+          lg.addColorStop(0, "rgba(255,255,255,0.95)"); lg.addColorStop(0.25, hexA(col, 0.85)); lg.addColorStop(1, hexA(col, 0));
+          g.fillStyle = lg; g.fillRect(px - 9 * sc, py - hgt, 18 * sc, hgt);
+        }
+        if (u > 0.82) { g.fillStyle = `rgba(255,255,255,${0.85 * (1 - (u - 0.82) / 0.18)})`; g.fillRect(0, y0, W, LH); }
+        g.restore();
+      }
+    }
+    // 陨落：碎成光点，跑道变暗
+    if (r.td !== null && t >= r.td) {
+      const u = t - r.td;
+      if (u < 1.2) {
+        const cx = x, cy = feetY - 70 * sc;
+        g.save(); g.globalCompositeOperation = "lighter";
+        for (let k = 0; k < 40; k++) {
+          const an = hash(k * 2.3) * TAU, sp2 = 80 + 260 * hash(k * 5.1);
+          g.fillStyle = hexA(k % 3 ? r.color : "#ffffff", 1 - u / 1.2);
+          g.fillRect(cx + Math.cos(an) * sp2 * u * sc, cy + Math.sin(an) * sp2 * u * sc + 60 * u * u, 6 * sc, 6 * sc);
+        }
+        g.fillStyle = `rgba(255,40,60,${0.45 * Math.max(0, 1 - u * 3)})`; g.fillRect(0, y0, W, LH);
+        g.restore();
+      }
+      if (!L.guest) { g.fillStyle = `rgba(4,4,8,${0.62 * clamp(u / 0.6, 0, 1)})`; g.fillRect(0, y0, W, LH); }
+    }
+    g.restore();
+    return { head, tt };
+  }
+
+  // ---------------- 全屏特效 ----------------
+  // { t, fx: "sky", color, dur }：整屏染色 + 落下的雨丝（血雨之类）
+  function drawSky(t) {
+    for (const e of S.events) {
+      if (e.fx !== "sky") continue;
+      const D = e.dur || FX_DUR.sky, a = life(t, e.t, D, 0.6, 0.8);
+      if (!a) continue;
+      const col = e.color || "#ff1a2e";
+      g.save();
+      g.fillStyle = hexA(col, 0.22 * a); g.fillRect(0, 0, W, H);
+      g.strokeStyle = hexA(col, 0.55 * a); g.lineWidth = 2.5;
+      g.beginPath();
+      for (let i = 0; i < 90; i++) {
+        const x = hash(i * 1.7) * W, y = frac(t * (0.7 + 0.5 * hash(i * 3.3)) + hash(i * 9.1)) * (H + 80) - 40;
+        g.moveTo(x, y); g.lineTo(x - 6, y + 46);
+      }
+      g.stroke();
+      g.restore();
+    }
+  }
+  // { t, fx: "cutin", who, text, dur }：一条斜着的色带从右边冲进来，大字台词，再从左边退出
+  function drawCutin(t) {
+    for (const e of S.events) {
+      if (e.fx !== "cutin") continue;
+      const D = e.dur || FX_DUR.cutin, u = (t - e.t) / D;
+      if (u < 0 || u >= 1) continue;
+      const r = S.byId[e.who], col = e.color || (r ? r.color : "#ffd36b");
+      const off = u < 0.14 ? (1 - easeOut(u / 0.14)) * W * 1.2 : u > 0.86 ? -Math.pow((u - 0.86) / 0.14, 2) * W * 1.2 : 0;
+      const dim = u < 0.14 ? u / 0.14 : u > 0.86 ? 1 - (u - 0.86) / 0.14 : 1;
+      const cy = e.y || S.LY + Math.min(stackH(t), S.LH * 4) * 0.5;
+      g.save();
+      g.fillStyle = `rgba(0,0,0,${0.45 * dim})`; g.fillRect(0, 0, W, H);
+      g.translate(W / 2 + off, cy); g.rotate(-0.09);
+      const lg = g.createLinearGradient(0, -120, 0, 120);
+      lg.addColorStop(0, hexA(col, 0.98)); lg.addColorStop(0.5, hexA(col, 0.75)); lg.addColorStop(1, hexA(col, 0.98));
+      g.fillStyle = "#08080c"; g.fillRect(-W, -134, W * 2, 268);
+      g.fillStyle = lg; g.fillRect(-W, -116, W * 2, 232);
+      g.save(); g.globalCompositeOperation = "lighter"; g.strokeStyle = "rgba(255,255,255,0.35)";
+      for (let i = 0; i < 26; i++) {
+        const yy = -108 + hash(i * 2.9 + e.k) * 216, xx = W - frac(t * 2.6 + hash(i * 5.3)) * W * 2.4, len = 160 + 260 * hash(i * 7.7);
+        g.lineWidth = 2 + 4 * hash(i); g.beginPath(); g.moveTo(xx, yy); g.lineTo(xx + len, yy); g.stroke();
+      }
+      g.restore();
+      g.font = `400 ${e.size || 112}px ${BRUSH}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+      g.strokeStyle = "rgba(0,0,0,0.92)"; g.lineWidth = 16; g.strokeText(e.text || "", 0, 4);
+      g.fillStyle = "#ffffff"; g.shadowColor = "#000"; g.shadowBlur = 8; g.fillText(e.text || "", 0, 4); g.shadowBlur = 0;
+      if (r) {
+        g.font = `900 32px ${SERIF}`; g.textAlign = "right"; g.fillStyle = "#08080c";
+        g.fillText("—— " + r.name, W / 2 - 60, 92);
+      }
+      g.restore();
+    }
+  }
+
   function realmChangeT(r, t) {
     const now = Math.floor(prog(r, t) + 1e-6);
     for (let k = 1; k <= 9; k++) { const tb = t - k / 30; if (Math.floor(prog(r, tb) + 1e-6) !== now) return tb + 1 / 30; }
@@ -960,7 +1173,7 @@
       const a = life(t, b.t, b.dur, 0.15, 0.4);
       if (!a) continue;
       const u = easeOut((t - b.t) / 0.35), s = lerp(1.8, 1, u);
-      const cy = S.LY + S.LH * Math.min(1.25, S.racers.length / 2);
+      const cy = S.LY + Math.min(S.LH * 1.25, stackH(t) / 2);
       g.save(); g.globalAlpha = a; g.translate(W * 0.3, cy); g.scale(s, s); g.rotate(-0.05);
       g.font = `400 170px ${BRUSH}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
       g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 18; g.strokeText(b.text, 0, 0);
@@ -982,7 +1195,7 @@
     if (!e || t < e.t) return;
     const r = S.byId[e.who], u = t - e.t;
     const col = e.color || "#ffd36b";
-    const cx = r ? laneX(r, t) : W / 2, cy = r ? S.LY + r.idx * S.LH + S.LH * 0.55 : S.LY + 500;
+    const cx = r ? laneX(r, t) : W / 2, cy = r ? laneY(r, t) + S.LH * 0.55 : S.LY + 500;
     g.save(); g.globalCompositeOperation = "lighter";
     const R = lerp(60, 640, easeOut(u / 2.2));
     const rg = g.createRadialGradient(cx, cy, 0, cx, cy, R);
@@ -1021,10 +1234,10 @@
     }
   }
 
-  function drawFooter() {
+  function drawFooter(t) {
     if (!S.footer) return;
     g.font = `500 26px ${SANS}`; g.textAlign = "center"; g.fillStyle = "rgba(255,255,255,0.4)";
-    g.fillText(S.footer, W / 2, S.LY + S.racers.length * S.LH + 46);
+    g.fillText(S.footer, W / 2, S.LY + stackH(t) + 46);
   }
 
   // ---------------- 一帧 ----------------
@@ -1035,12 +1248,14 @@
     g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.shadowBlur = 0;
     drawSpace(t);
     S.racers.forEach((r) => drawLane(r, t));
+    drawSky(t);
     drawBanner(t);
     drawFinale(t);
     drawTitle(t);
     drawCaption(t);
     drawWorldBar(t);
-    drawFooter();
+    drawFooter(t);
+    drawCutin(t);
     drawFlash(t);
   }
 
@@ -1048,7 +1263,10 @@
   const SFX_NAMES = ["whoosh", "dash", "thunder", "ding", "levelup", "boom", "stamp", "gong", "shield", "pop", "riser", "sparkle"];
   const AUTO_SFX = { dash: [["dash", 0, 0.8]], thunder: [["thunder", 0, 1.0]], aura: [["ding", 0, 0.7]], shield: [["shield", 0, 0.8]],
     wall: [["stamp", 0, 0.6]], die: [["boom", 0, 1.0], ["stamp", 0.25, 0.9]], burst: [["whoosh", 0, 0.7]], item: [["sparkle", 0, 0.7]],
-    banner: [["riser", -1.3, 0.6], ["boom", 0.05, 0.6]], finale: [["gong", 0, 1.0], ["sparkle", 1.0, 0.8]], flash: [["whoosh", 0, 0.6]], fly: [["whoosh", 0, 0.7]] };
+    banner: [["riser", -1.3, 0.6], ["boom", 0.05, 0.6]], finale: [["gong", 0, 1.0], ["sparkle", 1.0, 0.8]], flash: [["whoosh", 0, 0.6]], fly: [["whoosh", 0, 0.7]],
+    absorb: [["sparkle", 0, 0.8], ["ding", 1.0, 0.8]], throw: [["whoosh", 0, 0.8]], chains: [["stamp", 0, 0.8], ["thunder", 0, 0.35]],
+    seal: [["riser", 0, 0.7], ["boom", 2.15, 1.0]], stele: [["stamp", 0, 0.7]], sky: [["riser", 0, 0.4]], cutin: [["whoosh", 0, 0.9], ["boom", 0.25, 0.7]],
+    merge: [["sparkle", 0, 0.7]], split: [["boom", 0, 0.6]] };
   function cues() {
     const out = [];
     const add = (t, name, gain) => { if (t >= 0 && t < S.total) out.push({ t: +t.toFixed(3), name, gain: +(gain * S.sfxGain).toFixed(3) }); };
