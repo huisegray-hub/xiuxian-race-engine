@@ -14,6 +14,7 @@
   const cv = document.getElementById("c");
   const g = cv.getContext("2d");
   const SANS = '"Noto Sans SC", sans-serif';
+  const SERIF = '"Noto Serif SC", "Noto Sans SC", serif';   // 跑道名字、境界名：粗宋体
   const BRUSH = '"Ma Shan Zheng", "Noto Sans SC", serif';
   const TAU = Math.PI * 2;
   const errors = [], warnings = [];
@@ -205,7 +206,7 @@
     S.N = S.realms.length;
     if (!S.worlds.length) errors.push("故事没有 worlds");
     (d.racers || []).forEach((r, ri) => {
-      const o = { id: r.id || "r" + ri, name: r.name || "无名", color: r.color || "#ffffff", face: r.face || "calm", band: r.band || null,
+      const o = { id: r.id || "r" + ri, name: r.name || "无名", color: r.color || "#ffffff", face: r.face || "calm", band: r.band || (r.look && r.look.band) || null, look: Object.assign({}, r.look || {}),
         idx: ri, keys: [], td: null, dieText: "" };
       let last = 0;
       (r.path || [[0, 0]]).forEach((k) => {
@@ -477,7 +478,111 @@
     const kx = x + Math.sin(a1) * l1, ky = y + Math.cos(a1) * l1;
     return [kx, ky, kx + Math.sin(a2) * l2, ky + Math.cos(a2) * l2];
   }
-  function drawStick(r, x, feetY, sc, J, alpha, t) {
+  // ---------------- 外形：头发、胡子、背上的东西、披风、翅膀、脚下的剑 ----------------
+  // look: { hair: "spiky"|"long"|"ponytail"|"bun"|"short", hairColor, outline, beard: 颜色, back: "ruler"|"sword", backColor,
+  //         cape: 颜色, sash: 颜色, band: 颜色 }
+  function inHead(x, y, sc, lean, fn) { g.save(); g.translate(x, y); g.rotate(lean * 0.6); g.scale(sc, sc); fn(); g.restore(); }
+  function hairFill(lk, col) {
+    g.fillStyle = lk.hairColor || "#15151c"; g.fill();
+    g.strokeStyle = lk.outline || col; g.lineWidth = 2.5; g.stroke();
+  }
+  function hairCap() {
+    g.beginPath();
+    g.moveTo(16, -14);
+    g.quadraticCurveTo(9, -27, -6, -25);
+    g.quadraticCurveTo(-25, -20, -25, -2);
+    g.quadraticCurveTo(-23, 10, -15, 15);
+    g.quadraticCurveTo(-13, 0, -4, -12);
+    g.quadraticCurveTo(6, -16, 16, -14);
+    g.closePath();
+  }
+  // 头发在身体后面的部分（长发、马尾）——在世界坐标里画，随速度和时间飘
+  function hairBehind(lk, hx, hy, sc, t, col, sway) {
+    if (lk.hair !== "long" && lk.hair !== "ponytail") return;
+    g.save(); g.lineCap = "round"; g.lineJoin = "round";
+    const strands = lk.hair === "long" ? [[-14, -16, 0], [-20, -6, 1], [-18, 6, 2]] : [[-22, -12, 0]];
+    for (const [sx, sy, k] of strands) {
+      const w1 = Math.sin(t * 7 + k * 1.3) * 7 * sc, w2 = Math.sin(t * 7 + k * 1.3 + 1.4) * 10 * sc;
+      const len = (lk.hair === "long" ? 62 : 54) * sc * (1 + 0.35 * sway);
+      const x0 = hx + sx * sc, y0 = hy + sy * sc;
+      g.beginPath(); g.moveTo(x0, y0);
+      g.quadraticCurveTo(x0 - len * 0.55, y0 + 8 * sc + w1, x0 - len, y0 + (lk.hair === "long" ? 46 : 22) * sc * (1 - 0.5 * sway) + w2);
+      g.strokeStyle = lk.outline || col; g.lineWidth = (lk.hair === "long" ? 11 : 15) * sc; g.stroke();
+      g.strokeStyle = lk.hairColor || "#15151c"; g.lineWidth = (lk.hair === "long" ? 6 : 10) * sc; g.stroke();
+    }
+    if (lk.hair === "ponytail") { g.beginPath(); g.arc(hx - 22 * sc, hy - 12 * sc, 4.5 * sc, 0, TAU); g.fillStyle = lk.tie || col; g.fill(); }
+    g.restore();
+  }
+  function hairTop(lk, col) {
+    if (!lk.hair) return;
+    if (lk.hair === "spiky") {
+      g.beginPath();
+      const pts = [[16, -14], [14, -30], [4, -22], [-2, -38], [-8, -24], [-20, -34], [-18, -20], [-34, -18], [-24, -8], [-30, 4], [-22, 2], [-15, 15], [-13, 0], [-4, -12]];
+      pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath(); hairFill(lk, col);
+    } else {
+      hairCap(); hairFill(lk, col);
+    }
+    if (lk.hair === "bun") {
+      g.beginPath(); g.arc(-12, -27, 9, 0, TAU); hairFill(lk, col);
+      g.strokeStyle = lk.pin || "#ffd36b"; g.lineWidth = 3; g.beginPath(); g.moveTo(-26, -33); g.lineTo(4, -24); g.stroke();
+    }
+  }
+  function beard(lk, t) {
+    if (!lk.beard) return;
+    const w = Math.sin(t * 4) * 1.5;
+    g.beginPath();
+    g.moveTo(-1, 5); g.lineTo(20, 4); g.quadraticCurveTo(19, 20, 12 + w, 42); g.lineTo(8 + w, 30); g.lineTo(2 + w, 36); g.quadraticCurveTo(-3, 18, -1, 5);
+    g.closePath(); g.fillStyle = lk.beard; g.fill(); g.strokeStyle = "rgba(0,0,0,0.35)"; g.lineWidth = 1.5; g.stroke();
+  }
+  function backItem(lk, shX, shY, sc, lean, col) {
+    if (!lk.back) return;
+    g.save(); g.translate(shX - 10 * sc, shY + 26 * sc); g.rotate(lean - 0.62);
+    if (lk.back === "ruler") {          // 又黑又大的重尺
+      rr(-11 * sc, -82 * sc, 22 * sc, 120 * sc, 5 * sc);
+      g.shadowColor = col; g.shadowBlur = 14 * sc; g.fillStyle = lk.backColor || "#141418"; g.fill(); g.shadowBlur = 0;
+      g.strokeStyle = col; g.lineWidth = 2.5; g.stroke();
+      g.strokeStyle = hexA(col, 0.55); g.lineWidth = 2;
+      for (let k = 0; k < 4; k++) { g.beginPath(); g.moveTo(-6 * sc, (-62 + k * 22) * sc); g.lineTo(6 * sc, (-62 + k * 22) * sc); g.stroke(); }
+    } else {                            // 剑
+      g.fillStyle = lk.backColor || "#dfe8ff"; g.shadowColor = col; g.shadowBlur = 12 * sc;
+      g.beginPath(); g.moveTo(-3 * sc, 30 * sc); g.lineTo(-3 * sc, -70 * sc); g.lineTo(0, -82 * sc); g.lineTo(3 * sc, -70 * sc); g.lineTo(3 * sc, 30 * sc); g.closePath(); g.fill();
+      g.shadowBlur = 0; g.fillStyle = col; g.fillRect(-11 * sc, 28 * sc, 22 * sc, 5 * sc); g.fillRect(-3 * sc, 33 * sc, 6 * sc, 16 * sc);
+    }
+    g.restore();
+  }
+  function flutter(fromX, fromY, len, drop, wid, col, a, t, k, sc) {
+    const w1 = Math.sin(t * 8 + k) * 8 * sc, w2 = Math.sin(t * 8 + k + 1.6) * 12 * sc;
+    g.beginPath(); g.moveTo(fromX, fromY);
+    g.quadraticCurveTo(fromX - len * 0.5, fromY + drop * 0.3 + w1, fromX - len, fromY + drop + w2);
+    g.quadraticCurveTo(fromX - len * 0.5, fromY + drop * 0.3 + wid + w1, fromX, fromY + wid);
+    g.closePath(); g.fillStyle = hexA(col, a); g.fill();
+  }
+  function wings(shX, shY, sc, t, col) {
+    const f = Math.sin(t * 9) * 18 * sc; sc *= 1.45;
+    g.save(); g.globalCompositeOperation = "lighter";
+    for (const k of [0, 1]) {
+      const o = k * 14 * sc;
+      g.beginPath(); g.moveTo(shX, shY);
+      g.quadraticCurveTo(shX - 50 * sc - o, shY - 80 * sc - f, shX - 120 * sc - o, shY - 54 * sc - f);
+      g.quadraticCurveTo(shX - 82 * sc - o, shY - 30 * sc, shX - 104 * sc - o, shY - 6 * sc);
+      g.quadraticCurveTo(shX - 60 * sc, shY - 6 * sc, shX - 2 * sc, shY + 10 * sc);
+      g.closePath(); g.fillStyle = hexA(col, 0.62 - k * 0.2); g.fill();
+      g.strokeStyle = hexA(col, 0.9); g.lineWidth = 2.5; g.stroke();
+    }
+    g.restore();
+  }
+  function swordRide(x, y, sc, col) {
+    g.save(); g.shadowColor = col; g.shadowBlur = 22 * sc;
+    g.beginPath(); g.moveTo(x - 80 * sc, y - 3 * sc); g.lineTo(x + 70 * sc, y - 3 * sc); g.lineTo(x + 92 * sc, y); g.lineTo(x + 70 * sc, y + 3 * sc); g.lineTo(x - 80 * sc, y + 3 * sc); g.closePath();
+    g.fillStyle = "#eef6ff"; g.fill(); g.shadowBlur = 0;
+    g.fillStyle = col; g.fillRect(x - 84 * sc, y - 9 * sc, 6 * sc, 18 * sc); g.fillRect(x - 104 * sc, y - 3 * sc, 20 * sc, 6 * sc);
+    g.restore();
+  }
+
+  function drawStick(r, x, feetY, sc, J, alpha, t, opt) {
+    opt = opt || {};
+    const lk = r.look || {};
     const L = { th: 40, sh: 40, to: 54, ua: 30, fa: 30, hr: 21 };
     const hipX = x, hipY = feetY - (L.th + L.sh - 4) * sc - J.bob * sc - J.lift * sc;
     const nkX = hipX + Math.sin(J.lean) * L.to * sc, nkY = hipY - Math.cos(J.lean) * L.to * sc;
@@ -491,15 +596,27 @@
       for (const [kx, ky, ex, ey] of legs) { g.moveTo(hipX, hipY); g.lineTo(kx, ky); g.lineTo(ex, ey); }
       for (const [kx, ky, ex, ey] of arms) { g.moveTo(shX, shY); g.lineTo(kx, ky); g.lineTo(ex, ey); }
     };
+    const sway = clamp(opt.speed || 0, 0, 1);
     g.save();
     g.globalAlpha = alpha; g.lineCap = "round"; g.lineJoin = "round";
-    // 光晕
-    g.shadowColor = r.color; g.shadowBlur = 28 * sc;
-    g.strokeStyle = hexA(r.color, 0.9); g.lineWidth = 15 * sc; path(); g.stroke();
-    g.beginPath(); g.arc(hdX, hdY, (L.hr + 4) * sc, 0, TAU); g.fillStyle = hexA(r.color, 0.9); g.fill();
+    // 身后的东西：翅膀、披风、背上的兵器、长发
+    if (opt.wings) wings(shX, shY, sc, t, opt.wings);
+    if (lk.cape) flutter(shX, shY, (70 + 40 * sway) * sc, (60 - 25 * sway) * sc, 34 * sc, lk.cape, 0.85, t, r.idx, sc);
+    backItem(lk, shX, shY, sc, J.lean, r.color);
+    hairBehind(lk, hdX, hdY, sc, t, r.color, sway);
+    // 光晕（两层：大而淡 + 小而亮）
+    g.shadowColor = r.color; g.shadowBlur = 42 * sc;
+    g.strokeStyle = hexA(r.color, 0.5); g.lineWidth = 24 * sc; path(); g.stroke();
+    g.beginPath(); g.arc(hdX, hdY, (L.hr + 8) * sc, 0, TAU); g.fillStyle = hexA(r.color, 0.5); g.fill();
+    g.shadowBlur = 16 * sc;
+    g.strokeStyle = hexA(r.color, 0.95); g.lineWidth = 16 * sc; path(); g.stroke();
+    g.beginPath(); g.arc(hdX, hdY, (L.hr + 4) * sc, 0, TAU); g.fillStyle = hexA(r.color, 0.95); g.fill();
     g.shadowBlur = 0;
-    g.strokeStyle = "#ffffff"; g.lineWidth = 8 * sc; path(); g.stroke();
+    g.strokeStyle = "#ffffff"; g.lineWidth = 10.5 * sc; path(); g.stroke();
     g.beginPath(); g.arc(hdX, hdY, L.hr * sc, 0, TAU); g.fillStyle = "#ffffff"; g.fill();
+    // 腰带飘带
+    if (lk.sash) flutter(hipX - 4 * sc, hipY - 6 * sc, (46 + 30 * sway) * sc, (16 - 6 * sway) * sc, 8 * sc, lk.sash, 0.95, t, r.idx + 2, sc);
+    inHead(hdX, hdY, sc, J.lean, () => hairTop(lk, r.color));
     // 头带
     if (r.band) {
       g.strokeStyle = r.band; g.lineWidth = 6 * sc;
@@ -509,6 +626,8 @@
       g.stroke();
     }
     drawFace(r.face, hdX, hdY, sc, J.lean, t);
+    inHead(hdX, hdY, sc, J.lean, () => beard(lk, t));
+    if (opt.sword) swordRide(hipX, Math.max(legs[0][3], legs[1][3]) + 8 * sc, sc, opt.sword);
     g.restore();
     return { headX: hdX, headY: hdY, hipX, hipY };
   }
@@ -534,7 +653,7 @@
 
   // ---------------- 特效 ----------------
   function evFor(r, t, fx) { return S.events.filter((e) => e.who === r.id && e.fx === fx && t >= e.t && t < e.t + (e.dur || FX_DUR[fx] || 2)); }
-  const FX_DUR = { dash: 2.5, thunder: 0.9, aura: 1.3, shield: 3, wall: 3, burst: 2, item: 3, fly: 2 };
+  const FX_DUR = { ghost: 3, dash: 2.5, thunder: 0.9, aura: 1.3, shield: 3, wall: 3, burst: 2, item: 3, fly: 2 };
 
   function trail(r, x, y, sc, t, strength, col) {
     g.save(); g.globalCompositeOperation = "lighter";
@@ -580,8 +699,9 @@
     g.save(); g.globalAlpha = u.a; g.translate(x, y); g.scale(s, s);
     if (kind === "tag") {
       rr(-tw / 2, -th / 2, tw, th, 8);
-      g.fillStyle = hexA(col, 0.92); g.fill();
-      markLine(text, 0, size * 0.36, size, 800, "#1a1206", null);
+      g.fillStyle = "rgba(14,8,10,0.88)"; g.fill();
+      g.shadowColor = col; g.shadowBlur = 10; g.strokeStyle = col; g.lineWidth = 3; g.stroke(); g.shadowBlur = 0;
+      markLine(text, 0, size * 0.36, size, 800, col, null);
     } else {
       rr(-tw / 2, -th / 2, tw, th, 14);
       g.fillStyle = "rgba(8,18,20,0.88)"; g.fill();
@@ -621,6 +741,10 @@
     drawTheme(S.worlds[wi].theme, 0, y0, W, LH, scroll, tt, wi * 7 + 1);
     const fadeU = wi > 0 ? (tt - w.t) / 1.0 : 1;
     if (fadeU < 1) { g.save(); g.globalAlpha = 1 - smooth(fadeU); drawTheme(S.worlds[wi - 1].theme, 0, y0, W, LH, scroll, tt, (wi - 1) * 7 + 1); g.restore(); }
+    // 跑道按人物颜色染一层（上沿和地面最浓）
+    const tint = g.createLinearGradient(0, y0, 0, y1);
+    tint.addColorStop(0, hexA(r.color, 0.30)); tint.addColorStop(0.12, hexA(r.color, 0.10)); tint.addColorStop(0.6, hexA(r.color, 0.06)); tint.addColorStop(1, hexA(r.color, 0.30));
+    g.fillStyle = tint; g.fillRect(0, y0, W, LH);
     // 路
     const roadY = y1 - 30 * sc;
     g.fillStyle = "#0b0b14"; g.fillRect(0, roadY, W, 22 * sc);
@@ -678,7 +802,22 @@
         const a = life(tt, e.t, e.dur || FX_DUR.burst, 0.2, 0.4);
         g.save(); g.globalAlpha = a; trail(r, x + 40 * sc, feetY, sc * 1.3, tt * 1.4, 1, e.color || "#ff2a3a"); g.restore();
       }
-      head = drawStick(r, x, feetY, sc, J, 1, tt);
+      // 灵魂体：半透明、飘起来
+      const ghostE = evFor(r, tt, "ghost");
+      let alpha = 1;
+      if (ghostE.length) {
+        const a = life(tt, ghostE[0].t, ghostE[0].dur || FX_DUR.ghost, 0.4, 0.6);
+        alpha = 1 - a * (0.45 + 0.08 * Math.sin(tt * 3));
+        J.lift += a * (22 + 7 * Math.sin(tt * 2.2));
+      }
+      // 骑乘：dash / fly 事件写 ride: "sword"（御剑）或 "wings"（翅膀），rideColor 可改颜色
+      const opt = { speed: clamp(sp / 1.5, 0, 1) + (dashE.length ? 0.6 : 0) };
+      for (const e of S.events) {
+        if (e.who !== r.id || !e.ride || tt < e.t || tt >= e.t + (e.dur || FX_DUR[e.fx] || 2)) continue;
+        if (e.ride === "sword") { opt.sword = e.rideColor || r.color; J.lift = Math.max(J.lift, 26); }
+        if (e.ride === "wings") opt.wings = e.rideColor || "#b27bff";
+      }
+      head = drawStick(r, x, feetY, sc, J, alpha, tt, opt);
       // 护盾
       for (const e of sh) {
         const a = life(tt, e.t, e.dur || FX_DUR.shield, 0.25, 0.4), col = e.color || r.color;
@@ -746,9 +885,10 @@
     const top = y0 + 46 * sc;
     g.save();
     if (!live) g.globalAlpha = 0.55;
-    g.font = `900 ${Math.round(38 * sc)}px ${SANS}`; g.textAlign = "left"; g.lineJoin = "round";
-    g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 7; g.strokeText(r.name, 30, top);
-    g.shadowColor = r.color; g.shadowBlur = 12; g.fillStyle = r.color; g.fillText(r.name, 30, top); g.shadowBlur = 0;
+    g.font = `900 ${Math.round(42 * sc)}px ${SERIF}`; g.textAlign = "left"; g.lineJoin = "round";
+    g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 8; g.strokeText(r.name, 30, top);
+    g.shadowColor = r.color; g.shadowBlur = 22; g.fillStyle = r.color; g.fillText(r.name, 30, top);
+    g.shadowBlur = 6; g.fillText(r.name, 30, top); g.shadowBlur = 0;
     const nameW = g.measureText(r.name).width;
     const ld = leader(t);
     if (ld === r) {
@@ -764,9 +904,10 @@
     const pu = chT === null ? 1 : clamp((t - chT) / 0.3, 0, 1);
     g.save(); g.textAlign = "right";
     g.translate(W - 30, top - 12 * sc); g.scale(lerp(1.25, 1, easeOut(pu)), lerp(1.25, 1, easeOut(pu)));
-    g.font = `900 ${Math.round(38 * sc)}px ${SANS}`;
-    g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 7; g.strokeText(rn, 0, 13 * sc);
-    g.fillStyle = pu < 1 ? r.color : "#ffffff"; g.fillText(rn, 0, 13 * sc);
+    g.font = `900 ${Math.round(40 * sc)}px ${SERIF}`;
+    g.strokeStyle = "rgba(0,0,0,0.85)"; g.lineWidth = 8; g.strokeText(rn, 0, 13 * sc);
+    g.shadowColor = pu < 1 ? "#ffd84a" : "rgba(255,255,255,0.75)"; g.shadowBlur = 14;
+    g.fillStyle = pu < 1 ? "#ffd84a" : "#ffffff"; g.fillText(rn, 0, 13 * sc); g.shadowBlur = 0;
     g.restore();
     // 小进度条（当前世界内）
     const by = y0 + 72 * sc, bx0 = 30, bx1 = W - 30;
@@ -796,7 +937,7 @@
         const a = life(tt, e.t, dur, 0.12, 0.25);
         if (!a) continue;
         if (e.say !== undefined) bubble(e.say, clamp(head.headX + 140 * sc, 160, W - 160), Math.max(head.headY - 50 * sc, y0 + 112 * sc), r.color, { a, in: (tt - e.t) / 0.22 }, "say");
-        else bubble(e.tag, clamp(head.headX - 130 * sc, 140, W - 160), Math.max(head.headY - 20 * sc, y0 + 116 * sc), e.color || "#ffd84a", { a, in: (tt - e.t) / 0.22 }, "tag");
+        else bubble(e.tag, clamp(head.headX - 130 * sc, 140, W - 160), Math.max(head.headY - 20 * sc, y0 + 116 * sc), e.color || r.color, { a, in: (tt - e.t) / 0.22 }, "tag");
       }
     }
   }
@@ -925,7 +1066,7 @@
   // ---------------- 对外 ----------------
   const fontsReady = Promise.all([
     document.fonts.load(`900 40px "Noto Sans SC"`), document.fonts.load(`700 40px "Noto Sans SC"`),
-    document.fonts.load(`400 40px "Ma Shan Zheng"`),
+    document.fonts.load(`400 40px "Ma Shan Zheng"`), document.fonts.load(`900 40px "Noto Serif SC"`),
   ]).catch(() => null);
   let readyP = null;
   window.whenReady = function () { return readyP || (readyP = boot()); };

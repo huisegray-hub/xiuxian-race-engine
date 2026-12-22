@@ -279,3 +279,36 @@ gh run download <run-id> -n video-<run_number> -D out-cloud
 | 人名显示成白色 | `{id\|文字}` 里的 `id` 写错了，这种错误不报错 | 检查 `id` 是否和 `racers` 里一致 |
 | 宝物不在人旁边 | `x` 是画面位置，不跟着人走 | 按画面位置调整 `x` |
 | 没有背景音乐 | `assets/bgm.mp3` 不存在 | 放入音乐文件。只要音效可以不管 |
+
+## 10. 外形（头发、胡子、兵器、披风、翅膀）
+
+人物可以加 `look`，画出原著人物的特征：
+
+```js
+{ id: "xiao", name: "被退婚的废柴", color: "#FF8C42",
+  look: { hair: "spiky", hairColor: "#15151c", back: "ruler" } }
+```
+
+| 字段 | 可选值 | 样子 |
+|---|---|---|
+| `hair` | `spiky` `long` `ponytail` `bun` `short` | 刺头、长发、马尾、发髻、短发 |
+| `hairColor` | 颜色 | 头发颜色，默认黑色 |
+| `outline` | 颜色 | 头发描边，默认人物颜色 |
+| `pin` | 颜色 | 发髻上的簪子 |
+| `tie` | 颜色 | 马尾的发绳 |
+| `beard` | 颜色 | 胡子 |
+| `back` | `ruler` `sword` | 背上的重尺、剑 |
+| `backColor` | 颜色 | 兵器颜色 |
+| `cape` | 颜色 | 肩上的披风 |
+| `sash` | 颜色 | 腰间飘带 |
+| `band` | 颜色 | 头带（和旧写法 `band` 一样） |
+
+骑乘：`dash` 或 `fly` 事件加 `ride: "sword"`（脚下御剑）或 `ride: "wings"`（背后翅膀），`rideColor` 改颜色。
+
+灵魂体：`{ t, who, fx: "ghost", dur }`，这段时间人物半透明、飘起来。
+
+`die` 事件加 `stamp: "封印"`，印章上的「陨落」换成别的字。
+
+## 11. 背景音乐生成
+
+`python tools/make_bgm.py` 生成原创 phonk 音乐到 `assets/bgm.mp3`（103 秒）。段落时间写在脚本顶部，换故事时按新片的换世界时间改。
