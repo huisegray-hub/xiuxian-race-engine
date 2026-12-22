@@ -444,10 +444,12 @@
     // 找到 t 时刻生效的姿势（最后开始的那个），返回 {name, t0}
     let cur = { name: "run", t0: -1e9, t1: 1e9 };
     for (const e of S.events) {
-      if (e.who !== r.id || e.t > t) continue;
-      const nm = e.pose || FX_POSE[e.fx];
+      if (e.t > t) continue;
+      const hit = e.fx === "strike" && e.target === r.id;
+      if (e.who !== r.id && !hit) continue;
+      const nm = hit ? "hurt" : (e.pose || FX_POSE[e.fx]);
       if (!nm) continue;
-      const dur = e.fx === "finale" ? 1e9 : (e.dur || FX_DUR[e.fx] || 2);
+      const dur = hit ? 1.2 : e.fx === "finale" ? 1e9 : (e.dur || FX_DUR[e.fx] || 2);
       if (t < e.t + dur) cur = { name: nm, t0: e.t, t1: e.t + dur };
     }
     return cur;
@@ -463,9 +465,10 @@
       // 刚结束的姿势
       let last = null;
       for (const e of S.events) {
-        const nm = e.who === r.id && (e.pose || FX_POSE[e.fx]);
+        const hit = e.fx === "strike" && e.target === r.id;
+        const nm = hit ? "hurt" : e.who === r.id && (e.pose || FX_POSE[e.fx]);
         if (!nm || e.fx === "finale") continue;
-        const end = e.t + (e.dur || FX_DUR[e.fx] || 2);
+        const end = e.t + (hit ? 1.2 : (e.dur || FX_DUR[e.fx] || 2));
         if (end <= t && t - end < 0.22) last = { name: nm, end };
       }
       if (last && POSES[last.name]) { u = (t - last.end) / 0.22; other = POSES[last.name](t * TAU * POSE_HZ[last.name] + r.idx); }
@@ -653,7 +656,7 @@
 
   // ---------------- 特效 ----------------
   function evFor(r, t, fx) { return S.events.filter((e) => e.who === r.id && e.fx === fx && t >= e.t && t < e.t + (e.dur || FX_DUR[fx] || 2)); }
-  const FX_DUR = { ghost: 3, absorb: 1.4, throw: 1.2, chains: 6, seal: 2.6, stele: 3, sky: 3, cutin: 1.8, dash: 2.5, thunder: 0.9, aura: 1.3, shield: 3, wall: 3, burst: 2, item: 3, fly: 2 };
+  const FX_DUR = { strike: 0.9, giant: 10, ghost: 3, absorb: 1.4, throw: 1.2, chains: 6, seal: 2.6, stele: 3, sky: 3, cutin: 1.8, dash: 2.5, thunder: 0.9, aura: 1.3, shield: 3, wall: 3, burst: 2, item: 3, fly: 2 };
 
   function trail(r, x, y, sc, t, strength, col) {
     g.save(); g.globalCompositeOperation = "lighter";
@@ -783,12 +786,12 @@
     const dash = 46, off = ((scroll * 1.0) % (dash * 2) + dash * 2) % (dash * 2);
     for (let x = -off; x < W; x += dash * 2) g.fillRect(x, roadY + 9 * sc, dash, 4 * sc);
 
-    const x = laneX(r, tt);
+    const x = laneX(r, tt) - knock(r, tt);
     const dashE = evFor(r, tt, "dash");
     if (dashE.length) speedLines(y0, LH, tt, r.idx * 31, life(tt, dashE[0].t, dashE[0].dur || FX_DUR.dash, 0.2, 0.3));
     // 同跑道的客人（合并进来的人）画在主人身后
     const guests = guestsOf(r, t);
-    const gx = Math.max(120, x - 150 * sc);
+    const gx = Math.max(120, x - 150 * sc) - guests.reduce((a, o) => Math.max(a, knock(o, t)), 0);
     const guestHeads = guests.map((o) => ({ o, gu: 1 - laneW(o, t), h: drawRacer(o, t, { y0, LH, roadY, x: gx, alpha: 1 - laneW(o, t), guest: true }) }));
     const own = drawRacer(r, t, { y0, LH, roadY, x, alpha: 1 });
     // 终局时，已出局的跑道再压暗一层（还活着的人照常显示，可以接着演尾声）
@@ -1100,6 +1103,80 @@
     return { head, tt };
   }
 
+  // ---------------- 跨跑道攻击 / 震屏 / 巨大身影 ----------------
+  // { t, who, fx: "strike", target, color, dur }：从 who 打出一道光到 target 的跑道，target 被打退、做受伤姿势
+  function knock(r, t) {
+    let k = 0;
+    for (const e of S.events) {
+      if (e.fx !== "strike" || e.target !== r.id || t < e.t + 0.18 || t > e.t + 1.6) continue;
+      const u = t - e.t - 0.18;
+      k = Math.max(k, 110 * S.sc * (u < 0.12 ? u / 0.12 : Math.exp(-(u - 0.12) * 3)));
+    }
+    return k;
+  }
+  function racerPos(r, t) {
+    const m = hostOf(r, t), host = m ? m.into : null;
+    const y0 = laneY(host || r, t), x = host ? Math.max(120, laneX(host, t) - 150 * S.sc) : laneX(r, t);
+    return { x: x - knock(r, t), y: y0 + S.LH - 30 * S.sc - 95 * S.sc, y0 };
+  }
+  function drawStrikes(t) {
+    for (const e of S.events) {
+      if (e.fx !== "strike") continue;
+      const D = e.dur || FX_DUR.strike, u = (t - e.t) / D;
+      if (u < 0 || u >= 1) continue;
+      const a = S.byId[e.who], b = S.byId[e.target];
+      if (!a || !b) continue;
+      const col = e.color || a.color, A = racerPos(a, t), B = racerPos(b, t);
+      const reach = easeOut(Math.min(1, u / 0.22)), ex = lerp(A.x, B.x, reach), ey = lerp(A.y, B.y, reach);
+      const fade = u < 0.5 ? 1 : 1 - (u - 0.5) * 2;
+      g.save(); g.globalAlpha = fade;
+      bolt(A.x + 30, A.y - 20, ex, ey, e.k * 7 + Math.floor(t * 20), 9 * S.sc, col);
+      g.globalCompositeOperation = "lighter";
+      const rg = g.createRadialGradient(A.x, A.y - 20, 0, A.x, A.y - 20, 90 * S.sc);
+      rg.addColorStop(0, hexA(col, 0.7)); rg.addColorStop(1, hexA(col, 0));
+      g.fillStyle = rg; g.fillRect(A.x - 100 * S.sc, A.y - 120 * S.sc, 200 * S.sc, 200 * S.sc);
+      if (reach >= 1) {
+        const k = (u - 0.22) / 0.78;
+        ring(B.x, B.y, lerp(20, 190, easeOut(k)) * S.sc, col, 0.9 * (1 - k), 10 * (1 - k) + 1);
+        g.fillStyle = hexA(col, 0.4 * (1 - k)); g.fillRect(0, B.y0, W, S.LH);
+      }
+      g.restore();
+    }
+  }
+  // 震屏：{ t, fx: "shake", amp, dur }；strike / seal / die / finale 也会自动轻震
+  function shakeAt(t) {
+    let A = 0;
+    for (const e of S.events) {
+      let amp = 0, D = 0, t0 = e.t;
+      if (e.fx === "shake") { amp = e.amp || 16; D = e.dur || 0.6; }
+      else if (e.fx === "strike") { amp = 10; D = 0.45; t0 = e.t + 0.18; }
+      else if (e.fx === "die" || e.fx === "finale") { amp = 12; D = 0.5; }
+      else if (e.fx === "seal") { amp = 9; D = e.dur || FX_DUR.seal; }
+      if (!amp || t < t0 || t >= t0 + D) continue;
+      A = Math.max(A, amp * (1 - (t - t0) / D));
+    }
+    if (!A) return [0, 0];
+    const f = Math.floor(t * 60);
+    return [(hash(f * 1.3) - 0.5) * 2 * A, (hash(f * 2.7 + 9) - 0.5) * 2 * A];
+  }
+  // 巨大身影：{ t, who, fx: "giant", dur }——这人的巨型虚影压在所有跑道上
+  function drawGiant(t) {
+    for (const e of S.events) {
+      if (e.fx !== "giant") continue;
+      const D = e.dur || FX_DUR.giant, a = life(t, e.t, D, 1.2, 1.0);
+      const r = S.byId[e.who];
+      if (!a || !r) continue;
+      const u = easeOut((t - e.t) / 1.6), sc = lerp(3.6, 4.6, u);
+      const feet = S.LY + stackH(t) + 20, gx = W * 0.6;
+      g.save();
+      g.fillStyle = `rgba(10,0,18,${0.42 * a})`; g.fillRect(0, S.LY, W, stackH(t));
+      const J = POSES.stand(t * TAU * 0.25);
+      J.lean = 0.05; J.lu = 0.9; J.lf = 1.8; J.ru = -0.5; J.rf = -0.2;   // 一只手往前压
+      drawStick(r, gx, feet, sc, J, 0.42 * a, t, {});
+      g.restore();
+    }
+  }
+
   // ---------------- 全屏特效 ----------------
   // { t, fx: "sky", color, dur }：整屏染色 + 落下的雨丝（血雨之类）
   function drawSky(t) {
@@ -1110,7 +1187,7 @@
       const col = e.color || "#ff1a2e";
       g.save();
       g.fillStyle = hexA(col, 0.22 * a); g.fillRect(0, 0, W, H);
-      g.strokeStyle = hexA(col, 0.55 * a); g.lineWidth = 2.5;
+      g.strokeStyle = hexA(col, e.rain === false ? 0 : 0.55 * a); g.lineWidth = 2.5;
       g.beginPath();
       for (let i = 0; i < 90; i++) {
         const x = hash(i * 1.7) * W, y = frac(t * (0.7 + 0.5 * hash(i * 3.3)) + hash(i * 9.1)) * (H + 80) - 40;
@@ -1246,9 +1323,14 @@
     t = clamp(t, 0, S.total - 1e-4);
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.shadowBlur = 0;
+    g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    const [dx, dy] = shakeAt(t);
+    g.setTransform(1, 0, 0, 1, dx, dy);
     drawSpace(t);
     S.racers.forEach((r) => drawLane(r, t));
+    drawGiant(t);
     drawSky(t);
+    drawStrikes(t);
     drawBanner(t);
     drawFinale(t);
     drawTitle(t);
@@ -1266,7 +1348,8 @@
     banner: [["riser", -1.3, 0.6], ["boom", 0.05, 0.6]], finale: [["gong", 0, 1.0], ["sparkle", 1.0, 0.8]], flash: [["whoosh", 0, 0.6]], fly: [["whoosh", 0, 0.7]],
     absorb: [["sparkle", 0, 0.8], ["ding", 1.0, 0.8]], throw: [["whoosh", 0, 0.8]], chains: [["stamp", 0, 0.8], ["thunder", 0, 0.35]],
     seal: [["riser", 0, 0.7], ["boom", 2.15, 1.0]], stele: [["stamp", 0, 0.7]], sky: [["riser", 0, 0.4]], cutin: [["whoosh", 0, 0.9], ["boom", 0.25, 0.7]],
-    merge: [["sparkle", 0, 0.7]], split: [["boom", 0, 0.6]] };
+    merge: [["sparkle", 0, 0.7]], split: [["boom", 0, 0.6]],
+    strike: [["thunder", 0, 0.7], ["boom", 0.18, 0.8]], shake: [["boom", 0, 0.6]], giant: [["gong", 0, 0.7], ["riser", 0, 0.5]] };
   function cues() {
     const out = [];
     const add = (t, name, gain) => { if (t >= 0 && t < S.total) out.push({ t: +t.toFixed(3), name, gain: +(gain * S.sfxGain).toFixed(3) }); };

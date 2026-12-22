@@ -330,3 +330,15 @@ gh run download <run-id> -n video-<run_number> -D out-cloud
 - `{ t, who: "yao", fx: "merge", into: "xiao" }`：yao 的跑道收起来，人飘进 xiao 的跑道，站在 xiao 身后。xiao 的境界名下面多一行小字「＋名字 · 境界」。
 - `{ t, who: "yao", fx: "split" }`：重新分出 yao 的跑道，下面的跑道往下让。
 - 合并期间 yao 的台词、标签和特效都画在 xiao 的跑道里。
+
+## 14. 打击、震屏、巨大身影
+
+| 效果 | 写法 | 画面 | 时长 |
+|---|---|---|---|
+| 跨道打击 | `{ t, who, fx: "strike", target, color, dur }` | 从 who 打出一道闪电到 target 的跑道，target 被打退、做受伤姿势 | 约 1.6 秒 |
+| 震屏 | `{ t, fx: "shake", amp, dur }` | 整屏抖动，amp 默认 16 像素，dur 默认 0.6 秒 | 0.6 秒 |
+| 巨大身影 | `{ t, who, fx: "giant", dur }` | who 的半透明巨型身体压在所有跑道上，用来表现压迫感 | 按 dur |
+| 血天不下雨 | `{ t, fx: "sky", color, dur, rain: false }` | 只染色，不落雨丝 | 3 秒 |
+
+- strike、seal、die、finale 会自动轻震屏，不用另写 shake。
+- 想表现反派压迫：先 giant，再连着几个 strike 打不同跑道，最后主角 strike 回去。
