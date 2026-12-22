@@ -342,3 +342,5 @@ gh run download <run-id> -n video-<run_number> -D out-cloud
 
 - strike、seal、die、finale 会自动轻震屏，不用另写 shake。
 - 想表现反派压迫：先 giant，再连着几个 strike 打不同跑道，最后主角 strike 回去。
+
+- 外形新增 `crown: "#颜色"`：头顶画一顶小王冠，适合女王、帝王类角色。

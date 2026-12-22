@@ -530,6 +530,15 @@
       g.beginPath(); g.arc(-12, -27, 9, 0, TAU); hairFill(lk, col);
       g.strokeStyle = lk.pin || "#ffd36b"; g.lineWidth = 3; g.beginPath(); g.moveTo(-26, -33); g.lineTo(4, -24); g.stroke();
     }
+    // 小王冠：look.crown = 颜色
+    if (lk.crown) {
+      g.beginPath();
+      const pts = [[-13, -15], [-15, -31], [-7, -22], [-1, -35], [5, -23], [13, -31], [11, -15]];
+      pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath(); g.fillStyle = lk.crown; g.fill();
+      g.strokeStyle = "rgba(0,0,0,0.45)"; g.lineWidth = 1.5; g.stroke();
+      g.beginPath(); g.arc(-1, -20, 2.6, 0, TAU); g.fillStyle = "#ff3b6b"; g.fill();
+    }
   }
   function beard(lk, t) {
     if (!lk.beard) return;
